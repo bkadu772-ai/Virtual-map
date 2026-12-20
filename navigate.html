@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Access Score — Snap-to-Path Navigator</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --border: #1e293b;
+      --accent: #38bdf8;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 14px; max-width: 480px; margin: 0 auto; }
+    h1 { font-size: 1.15rem; margin-bottom: 2px; }
+    .sub { color: var(--muted); font-size: 0.8rem; margin-bottom: 12px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin-bottom: 12px; }
+    canvas { width: 100%; height: 280px; background: #0f172a; border-radius: 10px; border: 1px solid var(--border); display: block; }
+    .legend { display: flex; gap: 12px; font-size: 0.72rem; color: var(--muted); margin-top: 8px; justify-content: center; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+    .prompt-box { font-size: 1.05rem; font-weight: 600; line-height: 1.35; min-height: 48px; display: flex; align-items: center; color: #e0f2fe; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; margin-top: 8px; }
+    .stat { background: #0f172a; padding: 8px 4px; border-radius: 10px; border: 1px solid var(--border); }
+    .stat-val { font-size: 1.05rem; font-weight: 700; color: var(--accent); }
+    .stat-lbl { font-size: 0.65rem; color: var(--muted); text-transform: uppercase; margin-top: 2px; }
+    .row { display: flex; gap: 8px; margin-top: 8px; }
+    .btn {
+      flex: 1; padding: 12px; border: none; border-radius: 10px;
+      font-size: 0.92rem; font-weight: 600; cursor: pointer;
+    }
+    .btn:active { opacity: 0.8; }
+    .btn-primary { background: var(--accent); color: #082f49; }
+    .btn-green { background: var(--green); color: #022c22; }
+    .btn-ghost { background: #1e293b; color: var(--text); }
+    .w-full { width: 100%; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Access Score · Snap-to-Path</h1>
+  <div class="sub">Nagpur Mall — Ground Floor (Base Skeleton Active)</div>
+
+  <div class="card">
+    <canvas id="mapCanvas"></canvas>
+    <div class="legend">
+      <span><span class="dot" style="background:#38bdf8;"></span>Base Corridor</span>
+      <span><span class="dot" style="background:#f59e0b;"></span>Raw Sensor</span>
+      <span><span class="dot" style="background:#10b981;"></span>Snapped Pos</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="font-size:0.75rem; color:var(--muted); margin-bottom:6px;">1. DESTINATION</div>
+    <div class="row" style="margin-top:0;">
+      <button class="btn btn-ghost" onclick="setDest('Main Gate')">🚪 Main Gate</button>
+      <button class="btn btn-ghost" onclick="setDest('Reception')">🛎️ Reception</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="font-size:0.75rem; color:var(--muted); margin-bottom:4px;">2. LIVE CORRIDOR GUIDANCE</div>
+    <div class="prompt-box" id="prompt">Tap a destination above to begin.</div>
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-val" id="distVal">--</div>
+        <div class="stat-lbl">Path Left (m)</div>
+      </div>
+      <div class="stat">
+        <div class="stat-val" id="driftVal">0.0m</div>
+        <div class="stat-lbl">Drift Snapped</div>
+      </div>
+      <div class="stat">
+        <div class="stat-val" id="headingVal">261°</div>
+        <div class="stat-lbl">Heading</div>
+      </div>
+    </div>
+    <button class="btn btn-green w-full" id="startBtn" onclick="toggleSensors()">▶ Start Sensor Guidance</button>
+    <button class="btn btn-primary w-full" onclick="speakNow()">🔊 Repeat Voice Prompt</button>
+  </div>
+
+  <div class="card">
+    <div style="font-size:0.75rem; color:var(--muted); margin-bottom:4px;">TEST CONTROLS (OR WALK WITH PHONE)</div>
+    <div class="row">
+      <button class="btn btn-ghost" onclick="turn(-15)">↺ -15°</button>
+      <button class="btn btn-ghost" onclick="stepForward()">+1 Step</button>
+      <button class="btn btn-ghost" onclick="turn(15)">↻ +15°</button>
+    </div>
+    <div class="row">
+      <button class="btn btn-ghost" onclick="simulateDrift()">Simulate 3m Drift</button>
+      <button class="btn btn-ghost" onclick="resetAll()">Reset to Start</button>
+    </div>
+  </div>
+
+  <script>
+    // Your exact recorded base path (143 points from Nagpur Mall — Ground Floor)
+    const BASE_PATH = [
+      {x:0,y:0},{x:-0.692,y:-0.105},{x:-1.387,y:-0.19},{x:-2.048,y:-0.421},{x:-2.717,y:-0.625},
+      {x:-3.369,y:-0.88},{x:-4.04,y:-1.079},{x:-4.726,y:-1.219},{x:-5.381,y:-1.465},{x:-6.059,y:-1.643},
+      {x:-6.714,y:-1.888},{x:-7.368,y:-2.139},{x:-8.025,y:-2.379},{x:-8.699,y:-2.569},{x:-9.334,y:-2.862},
+      {x:-9.971,y:-3.154},{x:-10.629,y:-3.391},{x:-11.244,y:-3.726},{x:-11.907,y:-3.951},{x:-12.549,y:-4.23},
+      {x:-13.148,y:-4.592},{x:-13.763,y:-4.927},{x:-14.357,y:-5.297},{x:-14.925,y:-5.706},{x:-15.479,y:-6.134},
+      {x:-16.048,y:-6.541},{x:-16.595,y:-6.979},{x:-17.188,y:-7.35},{x:-17.75,y:-7.767},{x:-18.342,y:-8.141},
+      {x:-18.881,y:-8.587},{x:-19.426,y:-9.027},{x:-19.912,y:-9.53},{x:-20.45,y:-9.978},{x:-20.964,y:-10.454},
+      {x:-21.521,y:-10.877},{x:-21.993,y:-11.394},{x:-22.448,y:-11.927},{x:-22.904,y:-12.458},{x:-23.362,y:-12.987},
+      {x:-23.861,y:-13.478},{x:-24.27,y:-14.046},{x:-24.656,y:-14.63},{x:-24.882,y:-15.293},{x:-24.897,y:-15.992},
+      {x:-24.569,y:-16.61},{x:-24.136,y:-17.161},{x:-23.641,y:-17.656},{x:-23.075,y:-18.067},{x:-22.578,y:-18.56},
+      {x:-22.043,y:-19.012},{x:-21.555,y:-19.514},{x:-20.953,y:-19.87},{x:-20.408,y:-20.31},{x:-19.831,y:-20.706},
+      {x:-19.327,y:-21.192},{x:-18.774,y:-21.621},{x:-18.302,y:-22.138},{x:-17.715,y:-22.52},{x:-17.154,y:-22.938},
+      {x:-16.641,y:-23.415},{x:-16.031,y:-23.758},{x:-15.423,y:-24.105},{x:-14.863,y:-24.524},{x:-14.255,y:-24.871},
+      {x:-13.732,y:-25.337},{x:-13.117,y:-25.671},{x:-12.527,y:-26.048},{x:-11.943,y:-26.433},{x:-11.322,y:-26.758},
+      {x:-10.75,y:-27.161},{x:-10.14,y:-27.504},{x:-9.541,y:-27.866},{x:-8.903,y:-28.155},{x:-8.303,y:-28.515},
+      {x:-7.659,y:-28.79},{x:-7.028,y:-29.092},{x:-6.354,y:-29.279},{x:-5.68,y:-29.47},{x:-4.98,y:-29.483},
+      {x:-4.312,y:-29.691},{x:-3.63,y:-29.85},{x:-2.998,y:-30.151},{x:-2.324,y:-30.338},{x:-1.714,y:-30.683},
+      {x:-1.016,y:-30.737},{x:-0.363,y:-30.989},{x:0.296,y:-31.225},{x:0.943,y:-31.492},{x:1.621,y:-31.666},
+      {x:2.285,y:-31.885},{x:2.967,y:-32.046},{x:3.639,y:-32.242},{x:4.335,y:-32.317},{x:5.013,y:-32.49},
+      {x:5.71,y:-32.56},{x:6.402,y:-32.661},{x:7.102,y:-32.689},{x:7.797,y:-32.772},{x:8.494,y:-32.829},
+      {x:9.157,y:-33.056},{x:9.742,y:-33.439},{x:10.074,y:-34.056},{x:10.367,y:-34.692},{x:10.581,y:-35.358},
+      {x:10.956,y:-35.949},{x:11.267,y:-36.576},{x:11.713,y:-37.115},{x:12.099,y:-37.7},{x:12.566,y:-38.221},
+      {x:12.923,y:-38.823},{x:13.268,y:-39.432},{x:13.564,y:-40.066},{x:13.991,y:-40.621},{x:14.514,y:-41.087},
+      {x:15.189,y:-41.271},{x:15.887,y:-41.219},{x:16.585,y:-41.17},{x:17.28,y:-41.084},{x:17.979,y:-41.12},
+      {x:18.679,y:-41.134},{x:19.377,y:-41.179},{x:20.076,y:-41.214},{x:20.763,y:-41.35},{x:21.455,y:-41.457},
+      {x:22.121,y:-41.672},{x:22.8,y:-41.842},{x:23.465,y:-42.06},{x:24.136,y:-41.862},{x:24.78,y:-42.137},
+      {x:25.384,y:-41.784},{x:25.936,y:-41.353},{x:26.602,y:-41.138},{x:27.273,y:-40.939},{x:27.928,y:-40.693},
+      {x:28.627,y:-40.658},{x:28.624,y:-39.958},{x:28.392,y:-39.297},{x:28.067,y:-39.917},{x:27.494,y:-40.319},
+      {x:26.868,y:-40.633},{x:26.214,y:-40.88},{x:25.842,y:-41.473}
+    ];
+
+    const PINS = [
+      { label: "Main Gate", icon: "🚪", stepIndex: 127, x: 23.465, y: -42.06 },
+      { label: "Reception", icon: "🛎️", stepIndex: 137, x: 28.392, y: -39.297 }
+    ];
+
+    const STRIDE = 0.7;
+    let rawPos = { x: 0, y: 0 };
+    let heading = 261;
+    let dest = null;
+    let sensorsOn = false;
+    let lastStep = 0;
+    let lastSpeak = 0;
+
+    // Snap any (x, y) to the nearest point on BASE_PATH
+    function snapToPath(p) {
+      let bestDist = Infinity;
+      let bestPoint = BASE_PATH[0];
+      let bestIdx = 0;
+
+      for (let i = 0; i < BASE_PATH.length - 1; i++) {
+        const a = BASE_PATH[i];
+        const b = BASE_PATH[i + 1];
+        const vx = b.x - a.x;
+        const vy = b.y - a.y;
+        const lenSq = vx * vx + vy * vy || 1;
+        let t = ((p.x - a.x) * vx + (p.y - a.y) * vy) / lenSq;
+        t = Math.max(0, Math.min(1, t));
+        const proj = { x: a.x + t * vx, y: a.y + t * vy };
+        const d = Math.hypot(p.x - proj.x, p.y - proj.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPoint = proj;
+          bestIdx = i;
+        }
+      }
+      return { point: bestPoint, index: bestIdx, drift: bestDist };
+    }
+
+    function speak(text) {
+      if (!('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.05;
+      window.speechSynthesis.speak(u);
+    }
+
+    function getGuidance() {
+      const snap = snapToPath(rawPos);
+      if (!dest) return { text: "Tap a destination above to begin.", dist: null, snap };
+
+      const remainingIdx = Math.abs(dest.stepIndex - snap.index);
+      const pathDist = remainingIdx * STRIDE;
+
+      if (Math.hypot(dest.x - snap.point.x, dest.y - snap.point.y) <= 2.2) {
+        if (navigator.vibrate) navigator.vibrate([120, 80, 120]);
+        return { text: `You have arrived at ${dest.label}.`, dist: 0, snap };
+      }
+
+      // Look ahead ~8 steps along the base path toward destination
+      const dir = dest.stepIndex >= snap.index ? 1 : -1;
+      const targetIdx = Math.max(0, Math.min(BASE_PATH.length - 1, snap.index + dir * 8));
+      const look = BASE_PATH[targetIdx];
+      const dx = look.x - snap.point.x;
+      const dy = look.y - snap.point.y;
+      const targetBearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+      const diff = ((targetBearing - heading + 540) % 360) - 180;
+
+      let turnTxt = "Walk straight";
+      if (diff > 20 && diff <= 60) turnTxt = "Bear slightly right";
+      else if (diff > 60 && diff <= 135) turnTxt = "Turn right";
+      else if (diff > 135 || diff < -135) turnTxt = "Turn around";
+      else if (diff < -20 && diff >= -60) turnTxt = "Bear slightly left";
+      else if (diff < -60 && diff >= -135) turnTxt = "Turn left";
+
+      return {
+        text: `${turnTxt} along corridor. ${Math.round(pathDist)} meters (${remainingIdx} steps) to ${dest.label}.`,
+        dist: pathDist,
+        snap
+      };
+    }
+
+    function setDest(label) {
+      dest = PINS.find(p => p.label === label);
+      update();
+      speakNow();
+    }
+
+    function speakNow() {
+      const g = getGuidance();
+      document.getElementById('prompt').textContent = g.text;
+      speak(g.text);
+      lastSpeak = Date.now();
+    }
+
+    function stepForward() {
+      const rad = heading * Math.PI / 180;
+      rawPos.x += STRIDE * Math.sin(rad);
+      rawPos.y += STRIDE * Math.cos(rad);
+      update();
+      if (dest && Date.now() - lastSpeak > 4500) speakNow();
+    }
+
+    function turn(delta) {
+      heading = (heading + delta + 360) % 360;
+      update();
+    }
+
+    function simulateDrift() {
+      rawPos.x += 2.8;
+      rawPos.y += 1.5;
+      update();
+    }
+
+    function resetAll() {
+      rawPos = { x: 0, y: 0 };
+      heading = 261;
+      update();
+      speak("Reset to start.");
+    }
+
+    // Canvas drawing
+    const canvas = document.getElementById('mapCanvas');
+    const ctx = canvas.getContext('2d');
+
+    function drawMap(snap) {
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of BASE_PATH) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      const pad = 26;
+      const scale = Math.min((w - pad * 2) / (maxX - minX || 1), (h - pad * 2) / (maxY - minY || 1));
+      const toScreen = (p) => ({
+        sx: pad + (p.x - minX) * scale,
+        sy: h - (pad + (p.y - minY) * scale)
+      });
+
+      // Base corridor skeleton
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      BASE_PATH.forEach((p, i) => {
+        const { sx, sy } = toScreen(p);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+
+      // Pins
+      PINS.forEach(pin => {
+        const { sx, sy } = toScreen(pin);
+        ctx.fillStyle = dest && dest.label === pin.label ? '#10b981' : '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 11px system-ui';
+        ctx.fillText(pin.label, sx + 8, sy + 4);
+      });
+
+      // Snap tether line
+      const r = toScreen(rawPos);
+      const s = toScreen(snap.point);
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.7)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(r.sx, r.sy);
+      ctx.lineTo(s.sx, s.sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Raw sensor dot (amber)
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(r.sx, r.sy, 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Snapped corridor dot (green)
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.arc(s.sx, s.sy, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    function update() {
+      const g = getGuidance();
+      document.getElementById('prompt').textContent = g.text;
+      document.getElementById('distVal').textContent = g.dist !== null ? g.dist.toFixed(1) : '--';
+      document.getElementById('driftVal').textContent = g.snap.drift.toFixed(1) + 'm';
+      document.getElementById('headingVal').textContent = Math.round(heading) + '°';
+      drawMap(g.snap);
+    }
+
+    function onOrient(e) {
+      let h = null;
+      if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+      else if (typeof e.alpha === 'number') h = (360 - e.alpha) % 360;
+      if (h !== null) { heading = h; update(); }
+    }
+
+    function onMotion(e) {
+      const a = e.accelerationIncludingGravity;
+      if (!a) return;
+      if (Math.hypot(a.x || 0, a.y || 0, a.z || 0) > 12.2 && Date.now() - lastStep > 450) {
+        lastStep = Date.now();
+        stepForward();
+      }
+    }
+
+    async function toggleSensors() {
+      const btn = document.getElementById('startBtn');
+      if (sensorsOn) {
+        window.removeEventListener('deviceorientation', onOrient);
+        window.removeEventListener('devicemotion', onMotion);
+        sensorsOn = false;
+        btn.textContent = '▶ Start Sensor Guidance';
+        return;
+      }
+      if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+        try {
+          await DeviceMotionEvent.requestPermission();
+          await DeviceOrientationEvent.requestPermission();
+        } catch (err) {}
+      }
+      window.addEventListener('deviceorientation', onOrient);
+      window.addEventListener('devicemotion', onMotion);
+      sensorsOn = true;
+      btn.textContent = '⏸ Pause Sensor Guidance';
+      speakNow();
+    }
+
+    window.addEventListener('resize', update);
+    update();
+  </script>
+</body>
+</html>
